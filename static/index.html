@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Better Map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="panel">
+    <header>
+      <h1>Better Map</h1>
+      <p id="status">Loading news…</p>
+    </header>
+
+    <section>
+      <div class="row">
+        <h2>Categories</h2>
+        <span class="links"><a href="#" id="all">All</a> · <a href="#" id="none">None</a></span>
+      </div>
+      <ul id="categories"></ul>
+    </section>
+
+    <section>
+      <input id="search" type="search" placeholder="Filter headlines, places, sources…">
+      <label class="check"><input type="checkbox" id="preciseOnly"> Only city-level locations</label>
+    </section>
+
+    <section class="grow">
+      <h2>Headlines <span id="visibleCount"></span></h2>
+      <ol id="list"></ol>
+    </section>
+  </aside>
+
+  <button id="togglePanel" aria-label="Toggle panel">☰</button>
+  <main id="map"></main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
