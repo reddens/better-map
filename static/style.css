@@ -66,6 +66,17 @@ h2 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing
 .popup .meta { color: var(--muted); font-size: 12px; }
 .popup .tag { display: inline-block; padding: 1px 6px; border-radius: 10px; font-size: 11px; color: #111; margin-top: 6px; }
 
+/* Hover card: same content as the popup, shown on mouseover */
+.leaflet-tooltip.card-tip {
+  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px; width: 270px; white-space: normal;
+  box-shadow: 0 6px 24px rgba(0,0,0,.5);
+}
+.leaflet-tooltip.card-tip::before { border-top-color: var(--panel); }
+.popup.hover img { height: 140px; }
+.popup.hover a.title { pointer-events: none; }
+.popup .hint { color: var(--muted); font-size: 11px; margin-top: 6px; }
+
 #togglePanel {
   display: none; position: fixed; top: 10px; right: 10px; z-index: 1100;
   width: 40px; height: 40px; border-radius: 8px; border: 1px solid var(--line);

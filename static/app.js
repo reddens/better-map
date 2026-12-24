@@ -64,13 +64,14 @@ function saveEnabled() {
   try { localStorage.setItem("bettermap.categories", JSON.stringify([...state.enabled])); } catch {}
 }
 
-function popupHtml(a) {
+function popupHtml(a, hover = false) {
   const c = CATEGORY_STYLE[a.category];
-  return `<div class="popup">
+  return `<div class="popup${hover ? " hover" : ""}">
     ${a.image ? `<img src="${esc(a.image)}" alt="" loading="lazy" onerror="this.remove()">` : ""}
     <a class="title" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a>
     <div class="meta">${esc(a.source)} · ${esc(a.place)} · ${timeAgo(a.time)}</div>
     <span class="tag" style="background:${c.color}">${c.label}</span>
+    ${hover ? `<div class="hint">Click the dot to open the story</div>` : ""}
   </div>`;
 }
 
@@ -121,7 +122,8 @@ function renderMap() {
       fillColor: color,
       fillOpacity: 0.85,
     }).bindPopup(() => popupHtml(a), { maxWidth: 290 })
-      .bindTooltip(a.title, { direction: "top", offset: [0, -4] })
+      .bindTooltip(() => popupHtml(a, true), { direction: "top", offset: [0, -6], opacity: 1, className: "card-tip" })
+      .on("popupopen", e => e.target.closeTooltip())
       .addTo(dotLayer);
   }
   renderList(items);
