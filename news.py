@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.request
 import zipfile
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
@@ -214,6 +215,22 @@ def fetch(url, timeout=60):
         return r.read()
 
 
+def country_names(articles):
+    """GDELT country code -> country name, read from city-level place names
+    ("Lagos, Lagos, Nigeria" -> NG: Nigeria). Adjectives like "Nigerian" only
+    count when no city-level name exists."""
+    full, loose = {}, {}
+    for a in articles:
+        if "," in a["place"]:
+            name = a["place"].rsplit(",", 1)[1].strip()
+            full.setdefault(a["country"], Counter())[name] += 1
+        elif a["country"]:
+            loose.setdefault(a["country"], Counter())[a["place"]] += 1
+    names = {code: c.most_common(1)[0][0] for code, c in loose.items()}
+    names.update({code: c.most_common(1)[0][0] for code, c in full.items()})
+    return names
+
+
 class NewsStore:
     def __init__(self, hours):
         self.hours = hours
@@ -248,14 +265,31 @@ class NewsStore:
             self.last_update = datetime.now(timezone.utc).isoformat()
 
     def articles(self):
+        """Every story once, newest first.
+
+        The same wire story is often published by dozens of outlets, so repeats
+        (same URL or same headline) are merged and counted in "outlets".
+        Country-level places are named after the country ("Chinese" -> "China").
+        """
         with self.lock:
-            seen, out = set(), []
-            for ts in sorted(self.batches, reverse=True):
-                for a in self.batches[ts]:
-                    if a["url"] not in seen:
-                        seen.add(a["url"])
-                        out.append(a)
-            return out
+            batches = [self.batches[ts] for ts in sorted(self.batches, reverse=True)]
+        names = country_names(a for b in batches for a in b)
+        by_key, out = {}, []
+        for batch in batches:
+            for a in batch:
+                key = re.sub(r"\W+", " ", a["title"].lower()).strip()
+                first = by_key.get(a["url"]) or by_key.get(key)
+                if first:
+                    first["outlets"] += 1
+                    continue
+                item = dict(a, outlets=1, country_name=names.get(a["country"], a["country"]))
+                if not a["precise"] and a["country"] in names:
+                    item["place"] = names[a["country"]]
+                if item["image"] and item["image"].startswith("http:"):
+                    item["image"] = "https:" + item["image"][5:]
+                by_key[a["url"]] = by_key[key] = item
+                out.append(item)
+        return out
 
     def run_forever(self):
         while True:

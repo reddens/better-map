@@ -1,8 +1,17 @@
 # Better Map — map.cyriloaks.com
 
-A world map that shows recent news stories as coloured dots, filterable by category
-(Military, Economy, Finance, Work & Jobs, Sports, Politics, Health, Disasters, Crime,
-Technology, Other).
+A world map that shows recent news stories as coloured dots on OpenStreetMap, by category
+(Military, Politics, Economy, Finance, Work & Jobs, Health, Disasters, Crime, Technology,
+Sports, Other).
+
+- Nearby stories merge into clusters when zoomed out: a ring split by category with the
+  story count. Hover a cluster for a summary, click to zoom in.
+- Hover a dot for a card with the picture and headline; click it for every story there.
+- Category chips over the map: click to turn one on/off, double-click to show only it.
+- Filters: search, time (30 min / 1 h / all), mood (GDELT tone), country, widely covered
+  (3+ outlets), with a picture, city-level only. Filters are kept in the URL, so a
+  filtered view can be shared.
+- The same story from many outlets is shown once, with the number of outlets.
 
 News comes from the [GDELT Project](https://www.gdeltproject.org/), which publishes
 geolocated world news every 15 minutes. It's free and needs no API key.
@@ -10,7 +19,7 @@ geolocated world news every 15 minutes. It's free and needs no API key.
 ## Stack
 
 - **Backend:** Flask (`app.py`) plus GDELT ingestion and categorisation (`news.py`)
-- **Frontend:** static Leaflet map in `static/`
+- **Frontend:** static Leaflet + Leaflet.markercluster map in `static/`, OpenStreetMap tiles (no key)
 - **Deployment:** PM2 → gunicorn on `127.0.0.1:4002` → Apache vhost → Cloudflare,
   configured by `server-setup-v3.sh` (`setup_better_map`)
 
