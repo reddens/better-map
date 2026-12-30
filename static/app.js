@@ -34,7 +34,8 @@ function timeAgo(iso) {
 function plural(n, one, many = one + "s") { return `${n.toLocaleString()} ${n === 1 ? one : many}`; }
 function outletsText(a) { return a.outlets > 1 ? ` · ${a.outlets} outlets` : ""; }
 function img(a, cls = "") {
-  return a.image ? `<img class="${cls}" src="${esc(a.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : "";
+  // Until the links arrive, image is only true/false
+  return typeof a.image === "string" && a.image ? `<img class="${cls}" src="${esc(a.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : "";
 }
 
 // --- Filter state in the URL, so a filtered view can be shared ---------------
@@ -225,7 +226,7 @@ function popupHtml(g) {
     <div class="card-head"><span class="tag" style="background:${c.color}">${c.label}</span> ${esc(g.place)} · ${plural(g.items.length, "story", "stories")}</div>
     ${img(items[0], "hero")}
     <ol class="stories">${items.slice(0, 60).map(a => `<li>
-      <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a>
+      <a ${a.url ? `href="${esc(a.url)}"` : ""} target="_blank" rel="noopener">${esc(a.title)}</a>
       <div class="meta">${esc(a.source)} · ${timeAgo(a.time)}${outletsText(a)}</div></li>`).join("")}
     </ol>
   </div>`;
@@ -345,7 +346,7 @@ function renderList() {
   ol.innerHTML = items.length ? "" : `<li class="empty">No stories match. Try turning a filter off.</li>`;
   for (const a of items.slice(0, 200)) {
     const li = document.createElement("li");
-    li.innerHTML = `${a.image ? `<img src="${esc(a.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
+    li.innerHTML = `${img(a)}
       <div><span class="t">${esc(a.title)}</span>
       <span class="meta"><span class="dot" style="background:${CATEGORY_STYLE[a.category].color}"></span>
       ${esc(a.place)} · ${esc(a.source)} · ${timeAgo(a.time)}${outletsText(a)}</span></div>`;
@@ -420,8 +421,18 @@ map.on("click", () => document.body.classList.remove("panel-open"));
 // --- Data -------------------------------------------------------------------
 async function load() {
   try {
-    const res = await fetch("/api/news");
+    let res = await fetch("/api/news/map");
+    if (res.status === 404) res = await fetch("/api/news");  // older server: everything in one go
+    if (!res.ok) throw new Error("error " + res.status);
     const data = await res.json();
+    if (data.version && data.version === state.version && data.count) {
+      if (!state.linked) loadLinks(data.version, state.all);
+      if (!data.updated) setTimeout(load, 10000);
+      return;
+    }
+    state.version = data.version;
+    state.all = data.articles;
+    state.linked = !data.version;
     state.articles = data.articles.filter(a => CATEGORY_STYLE[a.category]);
     state.newest = Math.max(0, ...state.articles.map(a => +new Date(a.time)));
     $("status").textContent = data.updated
@@ -429,6 +440,7 @@ async function load() {
       : "The server is still downloading news. The first load takes a minute or two…";
     renderCountries();
     render();
+    if (data.version && data.count) loadLinks(data.version, data.articles);
     if (!data.updated || data.count === 0) setTimeout(load, 10000);
   } catch (e) {
     $("status").textContent = "Can't reach the server: " + e.message;
@@ -436,7 +448,32 @@ async function load() {
   }
 }
 
+// Article links and pictures, fetched after the map is drawn.
+async function loadLinks(version, articles) {
+  try {
+    const res = await fetch("/api/news/links");
+    if (!res.ok) throw new Error("error " + res.status);
+    const data = await res.json();
+    if (state.version !== version) return;
+    if (data.version !== version) return void setTimeout(load, 1000);  // news changed in between
+    data.links.forEach(([url, image], i) => { articles[i].url = url; articles[i].image = image; });
+    state.linked = true;
+    renderList();
+    if (map._popup && map.hasLayer(map._popup)) map._popup.update();
+  } catch (e) {
+    setTimeout(() => { if (state.version === version && !state.linked) loadLinks(version, articles); }, 10000);
+  }
+}
+
 syncControls();
 renderChips();
 load();
-setInterval(load, REFRESH_MS);
+// Don't download in a background tab; catch up when it is opened again.
+let lastLoad = Date.now();
+function refresh() {
+  if (document.hidden || Date.now() - lastLoad < REFRESH_MS) return;
+  lastLoad = Date.now();
+  load();
+}
+setInterval(refresh, 30000);
+document.addEventListener("visibilitychange", refresh);
