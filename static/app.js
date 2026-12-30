@@ -494,8 +494,8 @@ function setView(v) {
   writeHash();
 }
 $("view").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setView(b.dataset.v); });
-if (matchMedia("(max-width: 760px)").matches) $("brief").open = false;
-fetch("countries.geojson").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+if (map.getSize().x < 1200) $("brief").open = false;  // it would cover the Americas
+fetch("countries.geojson?v=2").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
   .then(d => { shapes = d; renderBig(); })
   .catch(() => setView("stories"));  // no outlines: the dots still work
 
