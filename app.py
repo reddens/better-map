@@ -15,7 +15,7 @@ import json
 import os
 import threading
 
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request
 
 from news import CATEGORIES, NewsStore
 
@@ -72,7 +72,16 @@ def api_news_part(part):
 
 @app.route("/")
 def index():
-    return send_from_directory(app.static_folder, "index.html")
+    # Cloudflare tells browsers to keep .js/.css for a year, so their addresses carry the
+    # file's modified time: an edited file gets a new address and is fetched again.
+    with open(os.path.join(app.static_folder, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    for name in ("app.js", "style.css"):
+        mtime = int(os.path.getmtime(os.path.join(app.static_folder, name)))
+        html = html.replace(f'"{name}"', f'"{name}?v={mtime}"')
+    resp = Response(html, mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.route("/api/news")

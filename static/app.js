@@ -79,6 +79,7 @@ const esri = (path, opts = {}) => L.tileLayer(`https://server.arcgisonline.com/A
 const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: OSM_ATTR + NEWS_ATTR, maxZoom: 19 });
 const THEMES = {
   "OpenStreetMap": osm,
+  "Streets": esri("World_Street_Map", { maxZoom: 19 }),
   "Dark": L.layerGroup([esri("Canvas/World_Dark_Gray_Base"), esri("Canvas/World_Dark_Gray_Reference")]),
   "Light grey": L.layerGroup([esri("Canvas/World_Light_Gray_Base"), esri("Canvas/World_Light_Gray_Reference")]),
   "Satellite": L.layerGroup([esri("World_Imagery", { maxZoom: 18 }), esri("Reference/World_Boundaries_and_Places", { maxZoom: 18 })]),
@@ -89,18 +90,37 @@ const THEMES = {
   "National Geographic": esri("NatGeo_World_Map"),
   "OSM Night": L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: OSM_ATTR + NEWS_ATTR, maxZoom: 19, className: "tiles-dark" }),
 };
+// Some networks can't reach OpenStreetMap's tile server, which leaves a blank blue map.
+// If none of its tiles load, show another map instead (without changing the saved choice).
+const FALLBACK = { "OpenStreetMap": "Streets", "OSM Night": "Dark" };
 let mapTheme = null;
+let fallingBack = false;
+for (const [name, other] of Object.entries(FALLBACK)) {
+  const layer = THEMES[name];
+  let loaded = false, errors = 0, timer;
+  const giveUp = () => {
+    clearTimeout(timer);
+    if (loaded || !map.hasLayer(layer)) return;
+    fallingBack = true;
+    setMapTheme(other);
+    fallingBack = false;
+  };
+  layer.on("add", () => { loaded = false; errors = 0; clearTimeout(timer); timer = setTimeout(giveUp, 8000); });
+  layer.on("remove", () => clearTimeout(timer));
+  layer.on("tileload", () => { loaded = true; clearTimeout(timer); });
+  layer.on("tileerror", () => { if (!loaded && ++errors === 3) setTimeout(giveUp, 0); });
+}
 function setMapTheme(name) {
   if (!THEMES[name] || name === mapTheme) return;
   if (mapTheme) map.removeLayer(THEMES[mapTheme]);
   THEMES[name].addTo(map);
   mapTheme = name;
-  try { localStorage.setItem("bettermap.map", name); } catch {}
+  if (!fallingBack) try { localStorage.setItem("bettermap.map", name); } catch {}
 }
 const layersControl = L.control.layers(THEMES, null, { position: "bottomright" }).addTo(map);
 map.on("baselayerchange", e => {
   mapTheme = e.name;
-  try { localStorage.setItem("bettermap.map", e.name); } catch {}
+  if (!fallingBack) try { localStorage.setItem("bettermap.map", e.name); } catch {}
 });
 
 // Page theme (light/dark). Defaults to the device setting. Switching it also
@@ -111,7 +131,7 @@ function setPageTheme(theme, pairMap) {
   $("themeToggle").textContent = theme === "dark" ? "☀️" : "🌙";
   $("themeToggle").title = theme === "dark" ? "Light mode" : "Dark mode";
   if (pairMap) {
-    if (theme === "dark" && mapTheme === "OpenStreetMap") setMapTheme("Dark");
+    if (theme === "dark" && (mapTheme === "OpenStreetMap" || mapTheme === "Streets")) setMapTheme("Dark");
     if (theme === "light" && (mapTheme === "Dark" || mapTheme === "OSM Night")) setMapTheme("OpenStreetMap");
     layersControl._update && layersControl._update();
   }
@@ -168,10 +188,10 @@ function clusterIcon(cluster) {
 function placeTip(tooltip, latlng) {
   const p = map.latLngToContainerPoint(latlng), size = map.getSize();
   const o = tooltip.options;
-  if (p.x > size.x - 170) { o.direction = "left"; o.offset = [-14, 0]; }
-  else if (p.x < 170) { o.direction = "right"; o.offset = [14, 0]; }
-  else if (p.y < 330) { o.direction = "bottom"; o.offset = [0, 14]; }
-  else { o.direction = "top"; o.offset = [0, -14]; }
+  if (p.x > size.x - 170) { o.direction = "left"; o.offset = [-20, 0]; }
+  else if (p.x < 170) { o.direction = "right"; o.offset = [20, 0]; }
+  else if (p.y < 330) { o.direction = "bottom"; o.offset = [0, 20]; }
+  else { o.direction = "top"; o.offset = [0, -20]; }
   tooltip.update();
 }
 
@@ -278,7 +298,7 @@ function render() {
   map.removeLayer(clusters);
   clusters.clearLayers();
   const markers = makeGroups(visible).map(g => {
-    const n = g.items.length, s = Math.round(Math.min(11 + 3 * Math.log2(n), 24));
+    const n = g.items.length, s = Math.round(Math.min(20 + 3 * Math.log2(n), 34));
     g._marker = L.marker([g.lat, g.lon], {
       group: g,
       icon: L.divIcon({ className: "dot-icon", iconSize: [s, s],
