@@ -2,20 +2,20 @@
 const CATEGORY_STYLE = {
   military:   { label: "Military",    color: "#e5484d" },
   politics:   { label: "Politics",    color: "#3e8ef7" },
-  economy:    { label: "Economy",     color: "#f59f00" },
-  finance:    { label: "Finance",     color: "#d4b106" },
+  economy:    { label: "Economy",     color: "#e8a800" },
+  finance:    { label: "Finance",     color: "#2b8a3e" },
   work:       { label: "Work & Jobs", color: "#9b5de5" },
   health:     { label: "Health",      color: "#f06595" },
   disaster:   { label: "Disasters",   color: "#fd7e14" },
-  crime:      { label: "Crime",       color: "#868e96" },
-  technology: { label: "Technology",  color: "#12b886" },
-  sports:     { label: "Sports",      color: "#40c057" },
+  crime:      { label: "Crime",       color: "#8d5a3b" },
+  technology: { label: "Technology",  color: "#15aabf" },
+  sports:     { label: "Sports",      color: "#82c91e" },
   other:      { label: "Other",       color: "#adb5bd" },
 };
 const CATS = Object.keys(CATEGORY_STYLE);
 const REFRESH_MS = 5 * 60 * 1000;
 const MOOD = { good: a => a.tone > 1, neutral: a => a.tone >= -2 && a.tone <= 1, bad: a => a.tone < -2 };
-const DEFAULTS = { cats: CATS, q: "", time: 0, mood: "", country: "", widely: false, images: false, precise: false, sort: "covered", inView: false };
+const DEFAULTS = { cats: CATS, q: "", time: 0, mood: "", country: "", widely: false, images: false, precise: false, sort: "covered", inView: false, view: "big" };
 
 const state = { articles: [], newest: 0, ...structuredClone(DEFAULTS) };
 state.cats = new Set(state.cats);
@@ -50,6 +50,8 @@ function readHash() {
   state.images = p.get("i") === "1";
   state.precise = p.get("p") === "1";
   if (p.get("s") === "newest") state.sort = "newest";
+  // A search or a single country is about stories, so older links to one open there.
+  if (p.get("v") === "stories" || state.q || state.country) state.view = "stories";
 }
 function writeHash() {
   const p = new URLSearchParams();
@@ -62,13 +64,16 @@ function writeHash() {
   if (state.images) p.set("i", "1");
   if (state.precise) p.set("p", "1");
   if (state.sort !== "covered") p.set("s", state.sort);
+  if (state.view === "stories") p.set("v", "stories");
   const s = p.toString();
   history.replaceState(null, "", s ? "#" + s : location.pathname);
-  $("reset").hidden = !s || s === "s=newest";
+  p.delete("v"); p.delete("s");
+  $("reset").hidden = !p.toString();
 }
 
 // --- Map --------------------------------------------------------------------
 const map = L.map("map", { worldCopyJump: true, minZoom: 2, zoomControl: false }).setView([25, 10], 3);
+if (state.view === "big" && map.getSize().x < 1200) map.setZoom(2, { animate: false });  // see the whole world at once
 L.control.zoom({ position: "bottomright" }).addTo(map);
 // Map themes. All free and keyless. Some are a base layer plus a labels layer.
 const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
@@ -153,7 +158,6 @@ const clusters = L.markerClusterGroup({
   spiderfyDistanceMultiplier: 1.8,
   iconCreateFunction: clusterIcon,
 });
-map.addLayer(clusters);
 
 function storiesIn(markers) {
   return markers.flatMap(m => m.options.group.items);
@@ -253,11 +257,11 @@ function popupHtml(g) {
 }
 
 // --- Filtering ----------------------------------------------------------------
-function passes(a, ignoreCategory = false) {
+function passes(a, ignoreCategory = false, ignoreCountry = false) {
   if (!ignoreCategory && !state.cats.has(a.category)) return false;
   if (state.time && state.newest - new Date(a.time) > state.time * 60000) return false;
   if (state.mood && !MOOD[state.mood](a)) return false;
-  if (state.country && a.country !== state.country) return false;
+  if (!ignoreCountry && state.country && a.country !== state.country) return false;
   if (state.widely && a.outlets < 3) return false;
   if (state.images && !a.image) return false;
   if (state.precise && !a.precise) return false;
@@ -315,7 +319,8 @@ function render() {
     return g._marker;
   });
   clusters.addLayers(markers);
-  map.addLayer(clusters);
+  if (state.view === "stories") map.addLayer(clusters);
+  renderBig();
   renderChips();
   renderList();
   writeHash();
@@ -331,6 +336,168 @@ function renderChips() {
     CATS.map(cat => `<button class="chip ${state.cats.has(cat) ? "on" : ""}" data-cat="${cat}" title="Click to turn on/off · double-click to show only this">
       <span class="dot" style="background:${CATEGORY_STYLE[cat].color}"></span>${CATEGORY_STYLE[cat].label}<span class="n">${counts[cat] || 0}</span></button>`).join("");
 }
+
+// --- Big picture --------------------------------------------------------------
+// Each country is coloured by the topic that stands out there: the one taking a
+// clearly bigger share of its news than of the world's. This measures what is being
+// reported, not real-world rates, so the wording stays with "news".
+const PHRASES = {  // [usual, mostly positive reports, mostly negative reports]
+  military:   ["Conflict & military"],
+  politics:   ["Politics in focus", "Politics upbeat", "Political tension"],
+  economy:    ["Economy in focus", "Economy upbeat", "Economic worries"],
+  finance:    ["Money & markets", "Markets upbeat", "Market worries"],
+  work:       ["Jobs in focus", "Jobs news upbeat", "Job worries"],
+  health:     ["Health in focus", "Health news upbeat", "Health worries"],
+  disaster:   ["Disasters & accidents"],
+  crime:      ["Lots of crime news"],
+  technology: ["Tech buzz", "Tech upbeat", "Tech worries"],
+  sports:     ["Sport in focus"],
+  other:      ["Mixed news"],
+};
+const MIN_STORIES = 8;
+let shapes = null, bigLayer = null, bigStats = new Map();
+const bigLabels = L.layerGroup();
+map.createPane("bigLabels").style.zIndex = 610;
+map.getPane("bigLabels").style.pointerEvents = "none";
+
+function analyse() {
+  const world = {}, by = new Map();
+  let total = 0;
+  for (const a of state.articles) {
+    if (a.category === "other" || !passes(a, true, true)) continue;  // "other" says nothing about a topic
+    world[a.category] = (world[a.category] || 0) + 1;
+    total++;
+    if (state.country && a.country !== state.country) continue;
+    const code = a.country === "GZ" ? "WE" : a.country;  // Gaza is drawn as part of Palestine
+    if (!by.has(code)) by.set(code, []);
+    by.get(code).push(a);
+  }
+  const stats = new Map();
+  for (const [code, items] of by) {
+    if (items.length < MIN_STORIES) continue;
+    const topics = {};
+    for (const a of items) (topics[a.category] ||= []).push(a);
+    let best = null;
+    for (const [cat, list] of Object.entries(topics)) {
+      if (!state.cats.has(cat)) continue;
+      const expected = items.length * world[cat] / total, lift = list.length / expected;
+      const score = (list.length - expected) / Math.sqrt(expected);
+      // Several stories from several sources, so one busy website can't colour a country.
+      if (list.length < 4 || new Set(list.map(a => a.source)).size < 3 || lift < 1.25 || score < 1.5) continue;
+      if (!best || score > best.score) best = { cat, list, lift, score };
+    }
+    const tone = best ? best.list.reduce((t, a) => t + a.tone, 0) / best.list.length : 0;
+    const words = PHRASES[best ? best.cat : "other"];
+    stats.set(code, { items, best, phrase: (tone > 1.5 && words[1]) || (tone < -2 && words[2]) || words[0] });
+  }
+  return stats;
+}
+
+function bigStyle(f) {
+  const st = bigStats.get(f.properties.c);
+  if (!st) return { stroke: false, fillColor: "#868e96", fillOpacity: 0 };
+  if (!st.best) return { stroke: true, color: "#868e96", weight: 1, opacity: .5, fillColor: "#868e96", fillOpacity: .2 };
+  const color = CATEGORY_STYLE[st.best.cat].color;
+  return { stroke: true, color, weight: 1.2, opacity: .9, fillColor: color, fillOpacity: Math.min(.35 + .1 * (st.best.lift - 1), .65) };
+}
+
+function bigHtml(f) {
+  const st = bigStats.get(f.properties.c);
+  if (!st) return `<div class="card"><div class="title">${esc(f.properties.n)}</div><div class="meta">Too few stories right now to say</div></div>`;
+  const b = st.best, c = CATEGORY_STYLE[b ? b.cat : "other"];
+  const top = [...(b ? b.list : st.items)].sort((x, y) => y.outlets - x.outlets);
+  return `<div class="card">
+    <div class="title">${esc(f.properties.n)}</div>
+    <span class="tag" style="background:${c.color}">${st.phrase}</span>
+    <div class="meta why">${b ? `${b.list.length} of ${plural(st.items.length, "story", "stories")} · ${b.lift.toFixed(1)}× the world's usual share` : `${plural(st.items.length, "story", "stories")}, no topic stands out`}</div>
+    <ul class="tops">${top.slice(0, 3).map(a => `<li>${esc(a.title)}</li>`).join("")}</ul>
+    <div class="hint">Click to see the stories</div>
+  </div>`;
+}
+
+function openCountry(f) {
+  setView("stories");
+  // The biggest piece only: French Guiana or Alaska would zoom the map far out.
+  const parts = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
+  const size = b => (b.getEast() - b.getWest()) * (b.getNorth() - b.getSouth());
+  const b = parts.map(c => L.geoJSON({ type: "Polygon", coordinates: c }).getBounds()).sort((x, y) => size(y) - size(x))[0];
+  map.fitBounds(b, { maxZoom: 6 });
+}
+
+function renderBig() {
+  const on = state.view === "big";
+  for (const b of $("view").children) b.classList.toggle("on", b.dataset.v === state.view);
+  $("brief").hidden = !on;
+  if (!on || !shapes) {
+    if (bigLayer) map.removeLayer(bigLayer);
+    map.removeLayer(bigLabels);
+    if (on) $("brief").hidden = true;
+    return;
+  }
+  bigStats = analyse();
+  if (!bigLayer) {
+    bigLayer = L.geoJSON(shapes, {
+      style: bigStyle,
+      onEachFeature: (f, layer) => layer
+        .bindTooltip(() => bigHtml(f), { sticky: true, opacity: 1, className: "card-tip" })
+        .on("mouseover", () => bigStats.has(f.properties.c) && layer.setStyle({ weight: 2.5 }))
+        .on("mouseout", () => layer.setStyle(bigStyle(f)))
+        .on("click", e => { L.DomEvent.stop(e); document.body.classList.remove("panel-open"); layer.closeTooltip(); openCountry(f); }),
+    });
+  } else bigLayer.setStyle(bigStyle);
+  map.addLayer(bigLayer);
+  map.addLayer(bigLabels);
+  drawLabels();
+  renderBrief();
+}
+
+// Labels, busiest countries first; one that would cover another is left out until you zoom in.
+function drawLabels() {
+  bigLabels.clearLayers();
+  if (!shapes || state.view !== "big") return;
+  const boxes = [];
+  const list = shapes.features.filter(f => bigStats.get(f.properties.c)?.best)
+    .sort((a, b) => bigStats.get(b.properties.c).items.length - bigStats.get(a.properties.c).items.length);
+  for (const f of list) {
+    const st = bigStats.get(f.properties.c), p = map.project(f.properties.at);
+    const w = Math.max(st.phrase.length * 6.4, f.properties.n.length * 6.8) + 18, h = 36;
+    const box = [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2];
+    if (boxes.some(o => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1])) continue;
+    boxes.push(box);
+    L.marker(f.properties.at, { pane: "bigLabels", interactive: false, keyboard: false, icon: L.divIcon({
+      className: "big-label", iconSize: [w, h],
+      html: `<div style="--c:${CATEGORY_STYLE[st.best.cat].color}"><b>${esc(f.properties.n)}</b><span>${st.phrase}</span></div>` }),
+    }).addTo(bigLabels);
+  }
+}
+map.on("zoomend", drawLabels);
+
+// "Right now": the colours' key and a summary in words.
+function renderBrief() {
+  const names = new Map(shapes.features.map(f => [f.properties.c, f.properties.n]));
+  const rows = {};
+  for (const [code, st] of bigStats) if (st.best && names.has(code)) (rows[st.best.cat] ||= []).push([names.get(code), st]);
+  const list = Object.entries(rows).map(([cat, cs]) => [cat, cs.sort((a, b) => b[1].best.list.length - a[1].best.list.length)])
+    .sort((a, b) => b[1].length - a[1].length);
+  $("brief").innerHTML = `<summary>What stands out right now</summary>` + (list.map(([cat, cs]) =>
+    `<div class="br"><span class="dot" style="background:${CATEGORY_STYLE[cat].color}"></span><div><b>${CATEGORY_STYLE[cat].label}</b>
+     ${cs.slice(0, 4).map(c => esc(c[0])).join(", ")}${cs.length > 4 ? ` +${cs.length - 4}` : ""}</div></div>`).join("")
+    || `<div class="br">Nothing stands out with these filters.</div>`)
+    + `<p>Colour = the topic in the news more than usual for the world. Grey = mixed.</p>`;
+}
+
+function setView(v) {
+  if (state.view === v) return;
+  state.view = v;
+  if (v === "stories") map.addLayer(clusters); else { map.closePopup(); map.removeLayer(clusters); }
+  renderBig();
+  writeHash();
+}
+$("view").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setView(b.dataset.v); });
+if (matchMedia("(max-width: 760px)").matches) $("brief").open = false;
+fetch("countries.geojson").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(d => { shapes = d; renderBig(); })
+  .catch(() => setView("stories"));  // no outlines: the dots still work
 
 let chipTimer;
 $("chips").addEventListener("click", e => {
@@ -373,6 +540,7 @@ function renderList() {
     li.addEventListener("click", () => {
       const g = a._group;
       document.body.classList.remove("panel-open");
+      setView("stories");
       clusters.zoomToShowLayer(g._marker, () => { g._focus = a; g._marker.openPopup(); });
     });
     ol.appendChild(li);
@@ -412,7 +580,7 @@ function syncControls() {
 let searchTimer;
 $("search").addEventListener("input", e => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { state.q = e.target.value.trim(); render(); }, 200);
+  searchTimer = setTimeout(() => { state.q = e.target.value.trim(); if (state.q) state.view = "stories"; render(); }, 200);
 });
 for (const [id, key, num] of [["time", "time", true], ["mood", "mood", false]]) {
   $(id).addEventListener("click", e => {
@@ -424,6 +592,7 @@ for (const [id, key, num] of [["time", "time", true], ["mood", "mood", false]]) 
 }
 $("country").addEventListener("change", e => {
   state.country = e.target.value;
+  if (state.country) state.view = "stories";
   render();
   // Fly to the country's stories.
   if (state.country && visible.length) map.flyToBounds(L.latLngBounds(visible.map(a => [a.lat, a.lon])).pad(0.2), { maxZoom: 6, duration: 0.8 });
@@ -432,7 +601,7 @@ for (const id of ["widely", "images", "precise"]) $(id).addEventListener("change
 $("sort").addEventListener("change", e => { state.sort = e.target.value; renderList(); writeHash(); });
 $("inView").addEventListener("change", e => { state.inView = e.target.checked; renderList(); });
 $("reset").addEventListener("click", () => {
-  Object.assign(state, structuredClone(DEFAULTS), { cats: new Set(CATS) });
+  Object.assign(state, structuredClone(DEFAULTS), { cats: new Set(CATS), view: state.view });
   syncControls(); render();
 });
 $("togglePanel").onclick = () => document.body.classList.toggle("panel-open");

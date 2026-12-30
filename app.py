@@ -84,6 +84,21 @@ def index():
     return resp
 
 
+@app.route("/countries.geojson")
+def countries():
+    # Country outlines (Natural Earth, public domain). Gzipped here: 165 KB -> 50 KB.
+    # Not named .json because Cloudflare blocks those addresses on this site.
+    with open(os.path.join(app.static_folder, "countries.geojson"), "rb") as f:
+        body = f.read()
+    resp = Response(body, mimetype="application/geo+json")
+    if "gzip" in request.headers.get("Accept-Encoding", ""):
+        resp.set_data(gzip.compress(body, 6))
+        resp.headers["Content-Encoding"] = "gzip"
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    resp.headers["Vary"] = "Accept-Encoding"
+    return resp
+
+
 @app.route("/api/news")
 def api_news():
     articles = store.articles()

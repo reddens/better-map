@@ -4,6 +4,9 @@ A world map that shows recent news stories as coloured dots on OpenStreetMap, by
 (Military, Politics, Economy, Finance, Work & Jobs, Health, Disasters, Crime, Technology,
 Sports, Other).
 
+- **Big picture** (default view): each country is coloured and labelled by the topic that takes a
+  clearly bigger share of its news than of the world's. It measures news coverage, not real-world
+  rates. Click a country, or switch to **Stories**, for the individual stories.
 - Nearby stories merge into clusters when zoomed out: a ring split by category with the
   story count. Hover a cluster for a summary, click to zoom in.
 - Hover a dot for a card with the picture and headline; click it for every story there.
