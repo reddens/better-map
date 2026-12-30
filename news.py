@@ -62,7 +62,12 @@ CATEGORIES = {
                   "nfl", "mlb", "nhl", "tennis", "cricket", "rugby", "golf", "boxing", "ufc",
                   "formula 1", "f1", "grand prix", "olympic", "fifa", "uefa", "world cup",
                   "match", "tournament", "coach", "striker", "goalkeeper", "playoff", "athlete",
-                  "championship", "marathon", "wicket", "quarterback", "transfer window"],
+                  "championship", "marathon", "wicket", "quarterback", "transfer window",
+                  "midfielder", "winger", "full-back", "hat-trick", "man utd", "man united", "man city",
+                  "manchester united", "manchester city", "arsenal", "chelsea fc", "liverpool fc", "tottenham",
+                  "spurs", "everton", "aston villa", "newcastle united", "real madrid", "barcelona fc", "juventus",
+                  "bayern", "afcon", "cup of nations", "super bowl", "touchdown", "playoffs", "batsman", "innings",
+                  "odi", "t20", "hockey", "yacht race"],
         "url": ["/sport", "/sports", "/football", "/soccer", "/cricket", "/tennis", "/nba",
                 "/nfl", "/rugby", "/golf", "/f1", "/boxing", "/mma"],
     },
@@ -106,6 +111,22 @@ KEYWORD_RES = {
     cat: re.compile(r"\b(" + "|".join(re.escape(w) for w in cfg["words"]) + r")\b", re.I)
     for cat, cfg in CATEGORIES.items()
 }
+
+# GDELT has no sport themes, so sport is also read from the names an article mentions. Only names that are
+# clearly sport: "Liverpool" is also a city.
+SPORT_NAMES = re.compile(
+    r"premier league|champions league|europa league|conference league|la liga|serie a\b|bundesliga|ligue 1|"
+    r"fa cup|carabao cup|efl\b|league (?:one|two)\b|world cup|cup of nations|euro 20\d\d|copa |mls\b|major league|"
+    r"football league|football club|football association|\bfc\b|\bfifa\b|\buefa\b|manchester united|manchester city|"
+    r"man utd|man city|crystal palace|tottenham|aston villa|real madrid|"
+    r"\bnfl\b|\bnba\b|\bmlb\b|\bnhl\b|\bncaa\b|super bowl|national hockey league|national basketball|stanley cup|"
+    r"grand prix|formula (?:one|1)\b|grand slam|wimbledon|australian open|french open|us open|\batp\b|\bwta\b|"
+    r"pga tour|ryder cup|six nations|super rugby|premiership rugby|the ashes|test cricket|cricket board|cricket club|"
+    r"big bash|olympic|commonwealth games|\bufc\b|\bwbc\b|heavyweight", re.I)
+SPORT_SITE = re.compile(r"(?<!tran)(?<!pas)sport|football|futbol|soccer|cricket|rugby|golf|tennis|hockey|teamtalk|planetf1|arsenalnews|espn", re.I)
+# Words that mean something else in a sports story ("Isak's defence", "shooting", "the opposition")
+SPORT_TOO = {"military": {"defence", "defense", "war"}, "crime": {"shooting", "court", "charged"},
+             "politics": {"opposition", "campaign"}, "technology": {"app"}, "disaster": {"crash", "collapse"}}
 TITLE_RE = re.compile(r"<PAGE_TITLE>(.*?)</PAGE_TITLE>", re.S)
 
 
@@ -119,8 +140,10 @@ def theme_category(theme):
     return best
 
 
-def categorise(themes, title, url):
+def categorise(themes, title, url, names=""):
     scores = {}
+    mentions = len(SPORT_NAMES.findall(names))
+    sporty = mentions >= 3
     for t in themes:
         cat = theme_category(t)
         if cat:
@@ -128,11 +151,16 @@ def categorise(themes, title, url):
             scores[cat] = scores.get(cat, 0) + (0.3 if weak else 1.0)
     path = urlparse(url).path.lower()
     for cat, cfg in CATEGORIES.items():
-        hits = len(set(m.lower() for m in KEYWORD_RES[cat].findall(title)))
+        found = set(m.lower() for m in KEYWORD_RES[cat].findall(title))
+        hits = len(found - SPORT_TOO.get(cat, set()) if sporty else found)
         bonus = 4.0 * hits + (4.0 if any(seg in path for seg in cfg.get("url", [])) else 0)
         if bonus:
             scores[cat] = scores.get(cat, 0) + bonus
-    if not scores:
+    host = urlparse(url).netloc
+    if sporty or SPORT_SITE.search(host):   # a passing mention or two doesn't make it a sports story
+        scores["sports"] = (scores.get("sports", 0) + (min(1.5 * mentions, 9) if sporty else 0)
+                            + (4 if SPORT_SITE.search(host) else 0))
+    if not any(scores.values()):
         return "other"
     return max(scores, key=scores.get)
 
@@ -198,7 +226,7 @@ def parse_gkg(raw_zip):
             "time": datetime.strptime(f[1], "%Y%m%d%H%M%S")
                     .replace(tzinfo=timezone.utc).isoformat(),
             "image": f[18] or None,
-            "category": categorise(themes, title, url),
+            "category": categorise(themes, title, url, f[23]),
             "place": loc["name"],
             "country": loc["country"],
             "lat": loc["lat"],
